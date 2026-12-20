@@ -85,10 +85,12 @@ public class TemplateHost : VisualNode, ITemplateHost, IVisualNode, IHostElement
                 {
                     Application.Current.Dispatcher.Dispatch(OnLayout);
                 }
-                else
+                else if (!EffectScheduler.TryDeferUntilFlushed(OnLayout))
                 {
+                    // No dispatcher (unit tests): lay out now, unless an effect flush is in
+                    // progress, in which case lay out once it finishes.
                     OnLayout();
-                }                
+                }
             }
         }
 

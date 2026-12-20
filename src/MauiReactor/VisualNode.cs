@@ -438,6 +438,24 @@ namespace MauiReactor
             if (!IsLayoutCycleRequired)
                 return;
 
+            // Hook effects scheduled while this subtree renders run when the outermost
+            // Layout returns, i.e. once the whole pass has committed. See EffectScheduler.
+            EffectScheduler.EnterLayout();
+            var completed = false;
+
+            try
+            {
+                LayoutCore(containerComponent);
+                completed = true;
+            }
+            finally
+            {
+                EffectScheduler.ExitLayout(completed);
+            }
+        }
+
+        private void LayoutCore(IComponentWithState? containerComponent)
+        {
             IsLayoutCycleRequired = false;
 
             if (_invalidated)

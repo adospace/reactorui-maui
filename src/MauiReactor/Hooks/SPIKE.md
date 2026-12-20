@@ -45,13 +45,29 @@ child moves is O(n^2). An O(1) check skips children already in place, which is w
 reorder (a drag, a sort tweak) costs nothing measurable - only a wholesale shuffle pays.
 Worth revisiting with a single-pass reorder if anyone shuffles a large non-virtualized list.
 
-**Effect flush timing is approximate.** `OnAfterRender` dispatches the flush rather than
-running it after `Layout` returns, because `Component.RenderChildren` is `sealed`
-(`Component.cs:74`) and there is no post-commit seam yet. Consequences: an effect can
-observe a tree one dispatch older than it should, and a component whose
-`IsLayoutCycleRequired` was consumed by an ancestor pass may not flush at all. The real fix
-is a post-`Layout` hook, plus a `PendingDeps` staging slot so deps are recorded at acquire
-time rather than flush time.
+**Effect flush timing - fixed.** Effects used to be dispatched from `OnAfterRender`, so an
+effect could observe a tree one dispatch older than it should. Rendering is lazy - a
+component renders when its children are first read during a layout pass, and its subtree is
+mounted and updated later in the same pass - so the commit point is the end of the outermost
+`Layout()`. `VisualNode.Layout` now brackets every pass with `EffectScheduler`, which
+collects the tables that rendered with pending effects and flushes them when the outermost
+call returns. Every entry point (the four hosts, item templates, Shell) already goes through
+`Layout`, so none of them needed to change. Details:
+
+- Child effects run before their parents', as in React: tables are queued in render order,
+  which is pre-order, and a depth stack turns that into post-order.
+- A pass that unwinds with an exception runs no effects; they stay pending and the next
+  render of each component reschedules them.
+- One component's failing effect no longer stops the others: the first failure propagates to
+  the host, later ones are reported through `ReactorApplicationHost.UnhandledException`.
+- A render outside any layout pass (no commit to wait for) falls back to the old dispatch.
+- With no dispatcher (unit tests), `TemplateHost` lays out synchronously, so state set inside
+  an effect would re-render in the middle of the flush and replace effects that had not run
+  yet. A layout requested during a flush is deferred until the flush finishes.
+
+The `PendingDeps` staging slot the spike proposed turned out not to be needed: an effect's
+`Pending` body stays set until it runs, so a render whose flush is skipped still runs it at
+the next flush. Covered by `TestHooksEffectCommit`.
 
 **Item templates - fixed.** A `CollectionView` cell that scrolls out and is rebound to a
 different item used to *merge* the previous item's subtree into the new one, because

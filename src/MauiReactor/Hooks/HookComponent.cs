@@ -30,19 +30,21 @@ public abstract class HookComponent : Component<HookSlots>
             return;
         }
 
-        // Effects must observe a committed tree, so flush after the current layout
-        // cycle rather than inline. See SPIKE.md - the real fix is a post-Layout hook.
-        var slots = State;
-        var dispatcher = Microsoft.Maui.Controls.Application.Current?.Dispatcher;
+        // Effects must observe the committed tree: run them when the layout pass that is
+        // rendering this component returns, children before parents.
+        EffectScheduler.Schedule(State, TreeDepth());
+    }
 
-        if (dispatcher == null)
+    private int TreeDepth()
+    {
+        var depth = 0;
+
+        for (var node = Parent; node != null; node = node.Parent)
         {
-            slots.FlushEffects();
+            depth++;
         }
-        else
-        {
-            dispatcher.Dispatch(slots.FlushEffects);
-        }
+
+        return depth;
     }
 
     protected override void OnWillUnmount()
