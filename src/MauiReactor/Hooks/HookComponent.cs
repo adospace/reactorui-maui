@@ -80,8 +80,30 @@ public abstract class HookComponent : Component<HookSlots>
 
     // ── Effects ──────────────────────────────────────────────────────────────
 
-    /// <summary>Runs after render when any dependency changed. Return an action to clean up.</summary>
-    protected void UseEffect(Func<Action> effectWithCleanup, params object?[] dependencies)
+    /// <summary>
+    /// Runs after every render. Return an action to clean up: it runs before the next
+    /// render's effect and on unmount.
+    /// <para>
+    /// Mirrors React's <c>useEffect(fn)</c> with no dependency array. To run once on
+    /// mount, pass an empty list instead: <c>UseEffect(() =&gt; ..., [])</c>.
+    /// </para>
+    /// </summary>
+    protected void UseEffect(Func<Action> effectWithCleanup)
+        => UseEffect(effectWithCleanup, dependencies: null);
+
+    /// <inheritdoc cref="UseEffect(Func{Action})"/>
+    protected void UseEffect(Action effect)
+        => UseEffect(effect, dependencies: null);
+
+    /// <summary>
+    /// Runs after render when any dependency changed. Return an action to clean up.
+    /// <para>
+    /// An empty list (<c>[]</c>) runs the effect once on mount and cleans up on unmount.
+    /// <see langword="null"/> runs it after every render, the same as omitting the
+    /// dependencies.
+    /// </para>
+    /// </summary>
+    protected void UseEffect(Func<Action> effectWithCleanup, params object?[]? dependencies)
     {
         var cell = State.Next(() => new EffectCell());
 
@@ -94,7 +116,8 @@ public abstract class HookComponent : Component<HookSlots>
         cell.Pending = effectWithCleanup;
     }
 
-    protected void UseEffect(Action effect, params object?[] dependencies)
+    /// <inheritdoc cref="UseEffect(Func{Action}, object[])"/>
+    protected void UseEffect(Action effect, params object?[]? dependencies)
         => UseEffect(() => { effect(); return static () => { }; }, dependencies);
 
     // Typed arities avoid boxing and the per-render array allocation, and leave the
@@ -133,9 +156,11 @@ public abstract class HookComponent : Component<HookSlots>
     protected T UseMemo<T, T1, T2>(Func<T> factory, T1 d1, T2 d2)
         => UseMemo(factory, [d1, d2]);
 
-    private static bool DepsUnchanged(object?[]? previous, object?[] next)
+    // Null on either side means "always changed": null previous is the first render or a
+    // hot reload, null next is an effect that runs after every render.
+    private static bool DepsUnchanged(object?[]? previous, object?[]? next)
     {
-        if (previous == null || previous.Length != next.Length)
+        if (previous == null || next == null || previous.Length != next.Length)
         {
             return false;
         }
