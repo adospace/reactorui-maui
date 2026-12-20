@@ -134,6 +134,9 @@ public sealed class HookSlots : IHotReloadTransferable
             return;
         }
 
+        // Two passes, as React does: every cleanup of the effects about to re-run, then every
+        // body. An effect body then never runs while another effect of the same component
+        // still holds what its cleanup is about to release.
         foreach (var cell in Cells)
         {
             if (cell is not EffectCell { Pending: not null } effect)
@@ -141,9 +144,23 @@ public sealed class HookSlots : IHotReloadTransferable
                 continue;
             }
 
-            effect.Cleanup?.Invoke();
-            effect.Cleanup = effect.Pending();
+            // Detach before invoking, so a cleanup runs at most once even if it, or a later
+            // effect body, throws.
+            var cleanup = effect.Cleanup;
+            effect.Cleanup = null;
+            cleanup?.Invoke();
+        }
+
+        foreach (var cell in Cells)
+        {
+            if (cell is not EffectCell { Pending: not null } effect)
+            {
+                continue;
+            }
+
+            var body = effect.Pending;
             effect.Pending = null;
+            effect.Cleanup = body();
             effect.HasRunBody = true;
         }
     }
