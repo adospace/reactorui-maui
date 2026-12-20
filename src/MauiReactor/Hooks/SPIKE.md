@@ -142,6 +142,16 @@ looking odd. A hook is any `Use*` method declared on `HookComponent` or a type d
 from it, so custom hooks a user writes on their own component are covered without
 registration, and calls inside them are allowed.
 
+**Custom hooks - implemented.** The hook implementations live on `Hooks`, a struct over the
+rendering component; `HookComponent` exposes it as `protected Hooks Hooks` and keeps its
+protected `Use*` methods as shorthands. A custom hook is an extension method on `Hooks`, so
+a library can ship one and any hook component can call it (`Hooks.UseToggle()`) without a
+shared base class. The analyzer also treats any `Use*` method that takes `Hooks` as its
+first parameter or receiver as a hook - built-ins called through `Hooks`, and extension
+hooks in either the reduced or static call form. At runtime, `HookSlots.Next` throws when
+no render is in progress, so a `Hooks` value captured in a callback fails loudly instead of
+appending cells. Covered by `TestCustomHooks` and `TestHookRulesAnalyzer`.
+
 The conditional rule distinguishes position within the construct rather than flagging the
 whole thing: a hook in an `if` condition, a `switch` governing expression, or the left side
 of `&&`/`||`/`??` always executes and is left alone; only the branches and short-circuited

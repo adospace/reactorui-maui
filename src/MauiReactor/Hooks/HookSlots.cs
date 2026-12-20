@@ -19,9 +19,17 @@ public sealed class HookSlots : IHotReloadTransferable
 
     private bool _toleratingReload;
 
+    /// <summary>
+    /// True between <see cref="BeginRender"/> and <see cref="EndRender"/>. Hooks are
+    /// positional, so a call outside a render - from an event handler, or through a
+    /// <see cref="Hooks"/> value captured in a callback - would append or overwrite cells.
+    /// </summary>
+    internal bool IsRendering { get; private set; }
+
     internal void BeginRender(int hotReloadGeneration)
     {
         Cursor = 0;
+        IsRendering = true;
 
         if (hotReloadGeneration == _generation)
         {
@@ -47,6 +55,8 @@ public sealed class HookSlots : IHotReloadTransferable
     /// </summary>
     internal void EndRender()
     {
+        IsRendering = false;
+
         if (!_toleratingReload)
         {
             return;
@@ -82,6 +92,13 @@ public sealed class HookSlots : IHotReloadTransferable
     /// </summary>
     internal TCell Next<TCell>(Func<TCell> factory) where TCell : HookCell
     {
+        if (!IsRendering)
+        {
+            throw new InvalidOperationException(
+                "Hooks can only be called while the component renders: from Render() or from " +
+                "a hook it calls, not from an event handler, a callback or a lifecycle method.");
+        }
+
         var index = Cursor;
 
         if (index == Cells.Count)
