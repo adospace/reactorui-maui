@@ -71,18 +71,22 @@ public class HookRulesAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
+            // Older MauiReactor versions have no Hooks type; custom hooks are then only
+            // recognised as Use* methods on a component.
+            var hooks = start.Compilation.GetTypeByMetadataName("MauiReactor.Hooks");
+
             start.RegisterSyntaxNodeAction(
-                nodeContext => Analyze(nodeContext, hookComponent),
+                nodeContext => Analyze(nodeContext, hookComponent, hooks),
                 SyntaxKind.InvocationExpression);
         });
     }
 
-    private static void Analyze(SyntaxNodeAnalysisContext context, INamedTypeSymbol hookComponent)
+    private static void Analyze(SyntaxNodeAnalysisContext context, INamedTypeSymbol hookComponent, INamedTypeSymbol? hooks)
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
 
         if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method ||
-            !IsHook(method, hookComponent))
+            !IsHook(method, hookComponent, hooks))
         {
             return;
         }
@@ -159,7 +163,13 @@ public class HookRulesAnalyzer : DiagnosticAnalyzer
             || binary.IsKind(SyntaxKind.LogicalOrExpression)
             || binary.IsKind(SyntaxKind.CoalesceExpression);
 
-    private static bool IsHook(IMethodSymbol method, INamedTypeSymbol hookComponent)
+    /// <summary>
+    /// A hook is a <c>Use*</c> method that is either declared on <c>HookComponent</c> or a
+    /// type deriving from it (the built-in shorthands, and custom hooks written on a
+    /// component base), or that takes <c>Hooks</c> as its first parameter or receiver: the
+    /// built-in hooks on <c>Hooks</c> itself, and custom hooks written as extension methods.
+    /// </summary>
+    private static bool IsHook(IMethodSymbol method, INamedTypeSymbol hookComponent, INamedTypeSymbol? hooks)
     {
         if (!method.Name.StartsWith("Use", StringComparison.Ordinal))
         {
@@ -174,7 +184,21 @@ public class HookRulesAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        return false;
+        if (hooks is null)
+        {
+            return false;
+        }
+
+        if (SymbolEqualityComparer.Default.Equals(method.ContainingType, hooks))
+        {
+            return true;
+        }
+
+        // hooks.UseToggle() binds to the reduced form; MyHooks.UseToggle(hooks) to the static one.
+        var definition = method.ReducedFrom ?? method;
+
+        return definition.Parameters.Length > 0
+            && SymbolEqualityComparer.Default.Equals(definition.Parameters[0].Type, hooks);
     }
 
     private static void Report(SyntaxNodeAnalysisContext context, DiagnosticDescriptor descriptor, Location location, params object[] args)
