@@ -26,6 +26,11 @@ public class TestHookRulesAnalyzer
             }
             """;
 
+        return AnalyzeSource(source);
+    }
+
+    private static string[] AnalyzeSource(string source)
+    {
         var references = AppDomain.CurrentDomain.GetAssemblies()
             .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
             .Select(a => (MetadataReference)MetadataReference.CreateFromFile(a.Location));
@@ -187,5 +192,107 @@ public class TestHookRulesAnalyzer
                     return null!;
                 }
             """).ShouldBeEmpty();
+    }
+
+    // ── Custom hooks as extension methods on Hooks ───────────────────────────
+
+    private const string ToggleHook = """
+        static class SampleHooks
+        {
+            public static (bool, Action) UseToggle(this Hooks hooks)
+            {
+                var (value, update) = hooks.UseReducer(false);
+                return (value, () => update(v => !v));
+            }
+        }
+        """;
+
+    private static string[] AnalyzeWithToggleHook(string componentBody, string extraHooks = "")
+        => AnalyzeSource($$"""
+            using System;
+            using MauiReactor;
+
+            namespace Probe;
+
+            {{ToggleHook}}
+
+            {{extraHooks}}
+
+            class ProbePage : HookComponent
+            {
+            {{componentBody}}
+            }
+            """);
+
+    [Test]
+    public void ExtensionCustomHook_IsClean()
+    {
+        AnalyzeWithToggleHook("""
+                public override VisualNode Render()
+                {
+                    var (on, toggle) = Hooks.UseToggle();
+                    var (count, setCount) = Hooks.UseState(0);
+                    return null!;
+                }
+            """).ShouldBeEmpty();
+    }
+
+    [Test]
+    public void HookCalledFromANonHookExtensionMethod_IsFlagged()
+    {
+        AnalyzeWithToggleHook(
+            """
+                public override VisualNode Render() => null!;
+            """,
+            extraHooks: """
+            static class Helpers
+            {
+                // Takes Hooks but isn't named Use*, so it isn't a hook and may not call one.
+                public static int Helper(this Hooks hooks) => hooks.UseState(0).Value;
+            }
+            """).ShouldBe(["MRH001"]);
+    }
+
+    [Test]
+    public void ExtensionHookCalledConditionally_IsFlagged()
+    {
+        AnalyzeWithToggleHook("""
+                public bool Flag;
+
+                public override VisualNode Render()
+                {
+                    if (Flag)
+                    {
+                        Hooks.UseToggle();
+                    }
+                    return null!;
+                }
+            """).ShouldBe(["MRH002"]);
+    }
+
+    [Test]
+    public void ExtensionHookInStaticCallFormInsideALambda_IsFlagged()
+    {
+        AnalyzeWithToggleHook("""
+                public override VisualNode Render()
+                {
+                    var hooks = Hooks;
+                    Func<bool> later = () => SampleHooks.UseToggle(hooks).Item1;
+                    return null!;
+                }
+            """).ShouldBe(["MRH004"]);
+    }
+
+    [Test]
+    public void BuiltInHookThroughHooksInAnEventHandler_IsFlagged()
+    {
+        Analyze("""
+                public override VisualNode Render() => null!;
+
+                private void OnClicked()
+                {
+                    Hooks.UseState(0);
+                }
+            """).ShouldBe(["MRH001"]);
     }
 }
