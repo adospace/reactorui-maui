@@ -105,7 +105,7 @@ public abstract class HookComponent : Component<HookSlots>
     /// </summary>
     protected void UseEffect(Func<Action> effectWithCleanup, params object?[]? dependencies)
     {
-        var cell = State.Next(() => new EffectCell());
+        var cell = State.Next(static () => new EffectCell());
 
         if (DepsUnchanged(cell.Deps, dependencies))
         {
@@ -118,30 +118,97 @@ public abstract class HookComponent : Component<HookSlots>
 
     /// <inheritdoc cref="UseEffect(Func{Action}, object[])"/>
     protected void UseEffect(Action effect, params object?[]? dependencies)
-        => UseEffect(() => { effect(); return static () => { }; }, dependencies);
+    {
+        var cell = State.Next(static () => new EffectCell());
 
-    // Typed arities avoid boxing and the per-render array allocation, and leave the
-    // parameter list open for caller attributes later. Same shape as theirs.
+        if (DepsUnchanged(cell.Deps, dependencies))
+        {
+            return;
+        }
+
+        cell.Deps = dependencies;
+        cell.Pending = WithoutCleanup(effect);
+    }
+
+    // Typed arities: the dependencies live in fields of a typed cell and are compared with
+    // EqualityComparer<T>.Default, so a render whose dependencies are unchanged allocates
+    // nothing - no array, no boxing, no wrapper delegate.
+
+    /// <inheritdoc cref="UseEffect(Func{Action}, object[])"/>
     protected void UseEffect<T1>(Func<Action> effectWithCleanup, T1 d1)
-        => UseEffect(effectWithCleanup, [d1]);
+    {
+        var cell = State.Next(static () => new EffectCell<T1>());
 
+        if (cell.HasDeps && EqualityComparer<T1>.Default.Equals(cell.D1, d1))
+        {
+            return;
+        }
+
+        (cell.D1, cell.HasDeps) = (d1, true);
+        cell.Pending = effectWithCleanup;
+    }
+
+    /// <inheritdoc cref="UseEffect(Func{Action}, object[])"/>
     protected void UseEffect<T1, T2>(Func<Action> effectWithCleanup, T1 d1, T2 d2)
-        => UseEffect(effectWithCleanup, [d1, d2]);
+    {
+        var cell = State.Next(static () => new EffectCell<T1, T2>());
 
+        if (cell.HasDeps
+            && EqualityComparer<T1>.Default.Equals(cell.D1, d1)
+            && EqualityComparer<T2>.Default.Equals(cell.D2, d2))
+        {
+            return;
+        }
+
+        (cell.D1, cell.D2, cell.HasDeps) = (d1, d2, true);
+        cell.Pending = effectWithCleanup;
+    }
+
+    /// <inheritdoc cref="UseEffect(Func{Action}, object[])"/>
     protected void UseEffect<T1>(Action effect, T1 d1)
-        => UseEffect(effect, [d1]);
+    {
+        var cell = State.Next(static () => new EffectCell<T1>());
 
+        if (cell.HasDeps && EqualityComparer<T1>.Default.Equals(cell.D1, d1))
+        {
+            return;
+        }
+
+        (cell.D1, cell.HasDeps) = (d1, true);
+        cell.Pending = WithoutCleanup(effect);
+    }
+
+    /// <inheritdoc cref="UseEffect(Func{Action}, object[])"/>
     protected void UseEffect<T1, T2>(Action effect, T1 d1, T2 d2)
-        => UseEffect(effect, [d1, d2]);
+    {
+        var cell = State.Next(static () => new EffectCell<T1, T2>());
+
+        if (cell.HasDeps
+            && EqualityComparer<T1>.Default.Equals(cell.D1, d1)
+            && EqualityComparer<T2>.Default.Equals(cell.D2, d2))
+        {
+            return;
+        }
+
+        (cell.D1, cell.D2, cell.HasDeps) = (d1, d2, true);
+        cell.Pending = WithoutCleanup(effect);
+    }
+
+    // Only called once an effect is due to run, so the closure is never allocated on a
+    // render that skips the effect.
+    private static Func<Action> WithoutCleanup(Action effect)
+        => () => { effect(); return NoCleanup; };
+
+    private static readonly Action NoCleanup = static () => { };
 
     // ── Memo ─────────────────────────────────────────────────────────────────
 
     /// <summary>Caches a computed value until a dependency changes.</summary>
     protected T UseMemo<T>(Func<T> factory, params object?[] dependencies)
     {
-        var cell = State.Next(() => new MemoCell<T>());
+        var cell = State.Next(static () => new MemoCell<T>());
 
-        if (cell.Deps == null || !DepsUnchanged(cell.Deps, dependencies))
+        if (!DepsUnchanged(cell.Deps, dependencies))
         {
             cell.Deps = dependencies;
             cell.Value = factory();
@@ -150,11 +217,35 @@ public abstract class HookComponent : Component<HookSlots>
         return cell.Value;
     }
 
+    /// <inheritdoc cref="UseMemo{T}(Func{T}, object[])"/>
     protected T UseMemo<T, T1>(Func<T> factory, T1 d1)
-        => UseMemo(factory, [d1]);
+    {
+        var cell = State.Next(static () => new MemoCell<T, T1>());
 
+        if (!cell.HasDeps || !EqualityComparer<T1>.Default.Equals(cell.D1, d1))
+        {
+            (cell.D1, cell.HasDeps) = (d1, true);
+            cell.Value = factory();
+        }
+
+        return cell.Value;
+    }
+
+    /// <inheritdoc cref="UseMemo{T}(Func{T}, object[])"/>
     protected T UseMemo<T, T1, T2>(Func<T> factory, T1 d1, T2 d2)
-        => UseMemo(factory, [d1, d2]);
+    {
+        var cell = State.Next(static () => new MemoCell<T, T1, T2>());
+
+        if (!cell.HasDeps
+            || !EqualityComparer<T1>.Default.Equals(cell.D1, d1)
+            || !EqualityComparer<T2>.Default.Equals(cell.D2, d2))
+        {
+            (cell.D1, cell.D2, cell.HasDeps) = (d1, d2, true);
+            cell.Value = factory();
+        }
+
+        return cell.Value;
+    }
 
     // Null on either side means "always changed": null previous is the first render or a
     // hot reload, null next is an effect that runs after every render.

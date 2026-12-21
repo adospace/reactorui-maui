@@ -219,7 +219,13 @@ internal sealed class RefCell<T> : HookCell
     public Ref<T> Ref = null!;
 }
 
-internal sealed class MemoCell<T> : HookCell
+// Each hook comes in two cell shapes: the base cell keeps an array of dependencies for the
+// params overloads, and the typed subclasses keep one or two dependencies in fields, so the
+// common UseEffect(fn, a) / UseMemo(fn, a, b) calls compare without allocating an array or
+// boxing. The typed cells derive from the base so the effect plumbing in HookSlots (flush,
+// cleanup, truncation) handles every shape the same way.
+
+internal class MemoCell<T> : HookCell
 {
     public object?[]? Deps;
     public T Value = default!;
@@ -227,7 +233,35 @@ internal sealed class MemoCell<T> : HookCell
     internal override void OnHotReload() => Deps = null;
 }
 
-internal sealed class EffectCell : HookCell
+internal sealed class MemoCell<T, T1> : MemoCell<T>
+{
+    public T1 D1 = default!;
+    public bool HasDeps;
+
+    internal override void OnHotReload()
+    {
+        base.OnHotReload();
+        HasDeps = false;
+        D1 = default!;
+    }
+}
+
+internal sealed class MemoCell<T, T1, T2> : MemoCell<T>
+{
+    public T1 D1 = default!;
+    public T2 D2 = default!;
+    public bool HasDeps;
+
+    internal override void OnHotReload()
+    {
+        base.OnHotReload();
+        HasDeps = false;
+        D1 = default!;
+        D2 = default!;
+    }
+}
+
+internal class EffectCell : HookCell
 {
     public object?[]? Deps;
     public Func<Action>? Pending;
@@ -235,6 +269,34 @@ internal sealed class EffectCell : HookCell
     public bool HasRunBody;
 
     internal override void OnHotReload() => Deps = null;
+}
+
+internal sealed class EffectCell<T1> : EffectCell
+{
+    public T1 D1 = default!;
+    public bool HasDeps;
+
+    internal override void OnHotReload()
+    {
+        base.OnHotReload();
+        HasDeps = false;
+        D1 = default!;
+    }
+}
+
+internal sealed class EffectCell<T1, T2> : EffectCell
+{
+    public T1 D1 = default!;
+    public T2 D2 = default!;
+    public bool HasDeps;
+
+    internal override void OnHotReload()
+    {
+        base.OnHotReload();
+        HasDeps = false;
+        D1 = default!;
+        D2 = default!;
+    }
 }
 
 /// <summary>
