@@ -58,7 +58,34 @@
 		</None>
 	</ItemGroup>
 
+	<!--
+		The source generator and hooks analyzer (MauiReactor.ScaffoldGenerator) ship inside Reactor.Maui under
+		analyzers/dotnet/cs.
+
+		The ProjectReference only guarantees build order: the generator is built before MauiReactor, so the pack
+		never misses it or picks up a stale copy. It is deliberately NOT OutputItemType="Analyzer": the generator's
+		post-initialization output (internal InjectAttribute, PropAttribute, ...) would then be compiled into
+		MauiReactor.dll and collide (CS0433) with the copy generated into every consumer assembly.
+		With ReferenceOutputAssembly="false" it is also not a compile reference, and NuGet leaves it out of both
+		the restore graph (the generator's own packages don't flow into MauiReactor) and the package dependencies.
+
+		The DLL to pack is resolved from the referenced project itself (GetTargetPath) rather than from a
+		hard-coded bin path, so it always matches the configuration/output path the reference was built with.
+	-->
+	<PropertyGroup>
+		<_ScaffoldGeneratorProject>..\MauiReactor.ScaffoldGenerator\MauiReactor.ScaffoldGenerator.csproj</_ScaffoldGeneratorProject>
+	</PropertyGroup>
+
 	<ItemGroup>
-		<None Include="..\MauiReactor.ScaffoldGenerator\bin\$(Configuration)\netstandard2.0\MauiReactor.ScaffoldGenerator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+		<ProjectReference Include="$(_ScaffoldGeneratorProject)" ReferenceOutputAssembly="false" />
 	</ItemGroup>
+
+	<Target Name="_PackScaffoldGenerator" BeforeTargets="_GetPackageFiles">
+		<MSBuild Projects="$(_ScaffoldGeneratorProject)" Targets="GetTargetPath" RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+			<Output TaskParameter="TargetOutputs" ItemName="_ScaffoldGeneratorAssembly" />
+		</MSBuild>
+		<ItemGroup>
+			<None Include="@(_ScaffoldGeneratorAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+		</ItemGroup>
+	</Target>
 </Project>
