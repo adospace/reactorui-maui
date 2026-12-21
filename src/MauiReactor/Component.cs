@@ -209,13 +209,8 @@ namespace MauiReactor
         public static IServiceProvider Services
             => ServiceCollectionProvider.ServiceProvider ?? throw new InvalidOperationException("Services not available");
 
-        internal override void RepositionNativeChild()
-        {
-            if (_nativeControl != null)
-            {
-                Parent?.MoveChild(this, _nativeControl);
-            }
-        }
+        internal override bool RepositionNativeChild(int targetIndex)
+            => _nativeControl != null && Parent?.MoveChild(this, _nativeControl, targetIndex) == true;
 
         internal void InvalidateComponent() => Invalidate();
 

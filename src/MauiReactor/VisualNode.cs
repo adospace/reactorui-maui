@@ -362,28 +362,34 @@ namespace MauiReactor
             OnAddChild(widget, childNativeControl);
         }
 
-        internal void MoveChild(VisualNode widget, BindableObject childNativeControl)
-        {
-            if (_isMounted)
-            {
-                OnMoveChild(widget, childNativeControl);
-            }
-        }
+        internal bool MoveChild(VisualNode widget, BindableObject childNativeControl, int targetIndex)
+            => _isMounted && OnMoveChild(widget, childNativeControl, targetIndex);
 
         /// <summary>
-        /// Asks this node to move an already-parented native child to the position its
-        /// widget now occupies. Only reached after a keyed merge reordered children:
+        /// Asks this node to move an already-parented native child to
+        /// <paramref name="targetIndex"/>. Only reached after a keyed merge reordered children:
         /// merging transfers the native control but never re-parents it, so without this
         /// the state follows the key while the pixels stay where they were.
         /// </summary>
-        protected virtual void OnMoveChild(VisualNode widget, BindableObject childNativeControl)
-        {
-        }
+        /// <param name="widget">The child node owning the native control.</param>
+        /// <param name="childNativeControl">The native control to move.</param>
+        /// <param name="targetIndex">
+        /// The position among the native children that are already in place. It differs from
+        /// <see cref="ChildIndex"/> when the same render also adds children, because those are
+        /// only mounted later.
+        /// </param>
+        /// <returns>
+        /// True when the native control now sits at <paramref name="targetIndex"/>; false when
+        /// it takes no position under this node.
+        /// </returns>
+        protected virtual bool OnMoveChild(VisualNode widget, BindableObject childNativeControl, int targetIndex)
+            => false;
 
-        /// <summary>Asks this node to reposition its own native control under its parent.</summary>
-        internal virtual void RepositionNativeChild()
-        {
-        }
+        /// <summary>
+        /// Asks this node to reposition its own native control under its parent. Returns
+        /// whether the control occupies <paramref name="targetIndex"/> afterwards.
+        /// </summary>
+        internal virtual bool RepositionNativeChild(int targetIndex) => false;
 
         internal void DisableCurrentAnimatableProperties()
         {
@@ -589,6 +595,7 @@ namespace MauiReactor
                 Array.Clear(consumed, 0, oldCount);
 
                 var unkeyedCursor = 0;
+                var lastMatchIndex = -1;
                 var reordered = false;
 
                 for (int i = 0; i < newCount; i++)
@@ -623,27 +630,40 @@ namespace MauiReactor
                     if (matchIndex >= 0)
                     {
                         consumed[matchIndex] = true;
-                        reordered |= matchIndex != i;
+                        // Only a change in the relative order of the surviving children needs
+                        // native moves: insertions and removals shift the others by themselves.
+                        reordered |= matchIndex < lastMatchIndex;
+                        lastMatchIndex = matchIndex;
                         oldChildren[matchIndex].MergeWith(newChild);
                     }
                 }
 
-                // Ascending order matters: once index 0 holds the right control, placing
-                // index 1 cannot disturb it, and so on.
-                if (reordered)
-                {
-                    for (int i = 0; i < newCount; i++)
-                    {
-                        newChildren[i].RepositionNativeChild();
-                    }
-                }
-
+                // Removals come before the moves, so that the native list holds nothing but
+                // the surviving children while they are being placed.
                 for (int i = 0; i < oldCount; i++)
                 {
                     if (!consumed[i])
                     {
                         oldChildren[i].Unmount();
                         oldChildren[i].Parent = null;
+                    }
+                }
+
+                // Children added by this render have no native control yet: the layout pass
+                // that follows mounts them in ascending order, each at its ChildIndex. Here the
+                // survivors are placed next to each other, skipping the slots of the new ones.
+                // Ascending order matters: once index 0 holds the right control, placing
+                // index 1 cannot disturb it, and so on.
+                if (reordered)
+                {
+                    var nativeIndex = 0;
+
+                    for (int i = 0; i < newCount; i++)
+                    {
+                        if (newChildren[i].RepositionNativeChild(nativeIndex))
+                        {
+                            nativeIndex++;
+                        }
                     }
                 }
             }
@@ -1023,13 +1043,8 @@ namespace MauiReactor
             }            
         }
 
-        internal override void RepositionNativeChild()
-        {
-            if (_nativeControl != null)
-            {
-                Parent?.MoveChild(this, _nativeControl);
-            }
-        }
+        internal override bool RepositionNativeChild(int targetIndex)
+            => _nativeControl != null && Parent?.MoveChild(this, _nativeControl, targetIndex) == true;
 
         protected override void OnMount()
         {
